@@ -1,0 +1,196 @@
+package co.fixgo.dispatch.services.impl;
+
+import co.fixgo.dispatch.clients.NotificationClient;
+import co.fixgo.dispatch.clients.ProviderCandidate;
+import co.fixgo.dispatch.clients.ProviderDirectory;
+import co.fixgo.dispatch.clients.WorkOrderClient;
+import co.fixgo.dispatch.config.DispatchProperties;
+import co.fixgo.dispatch.dto.MatchingResponseDTO;
+import co.fixgo.dispatch.dto.StartMatchingDTO;
+import co.fixgo.dispatch.exceptions.DependencyUnavailableException;
+import co.fixgo.dispatch.exceptions.ForbiddenOperationException;
+import co.fixgo.dispatch.exceptions.ResourceNotFoundException;
+import co.fixgo.dispatch.mappers.DispatchMapper;
+import co.fixgo.dispatch.models.Matching;
+import co.fixgo.dispatch.models.MatchingStatus;
+import co.fixgo.dispatch.models.Offer;
+import co.fixgo.dispatch.models.OfferStatus;
+import co.fixgo.dispatch.policies.CandidatePolicy;
+import co.fixgo.dispatch.policies.CandidatePolicy.RankedCandidate;
+import co.fixgo.dispatch.repositories.MatchingRepository;
+import co.fixgo.dispatch.repositories.OfferRepository;
+import co.fixgo.dispatch.security.ActorRole;
+import co.fixgo.dispatch.security.CurrentActor;
+import co.fixgo.dispatch.services.MatchingService;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Emparejamiento de las urgencias: tandas por cercanía (RF3.5) y aviso de urgencia sin respuesta (RF3.6).
+ */
+@Service
+public class MatchingServiceImpl implements MatchingService {
+
+    private static final Logger log = LoggerFactory.getLogger(MatchingServiceImpl.class);
+
+    private final MatchingRepository matchings;
+    private final OfferRepository offers;
+    private final ProviderDirectory providerDirectory;
+    private final NotificationClient notificationClient;
+    private final WorkOrderClient workOrderClient;
+    private final CandidatePolicy candidatePolicy;
+    private final DispatchProperties properties;
+    private final DispatchMapper mapper;
+    private final Clock clock;
+
+    public MatchingServiceImpl(MatchingRepository matchings, OfferRepository offers,
+                               ProviderDirectory providerDirectory, NotificationClient notificationClient,
+                               WorkOrderClient workOrderClient, CandidatePolicy candidatePolicy,
+                               DispatchProperties properties, DispatchMapper mapper, Clock clock) {
+        this.matchings = matchings;
+        this.offers = offers;
+        this.providerDirectory = providerDirectory;
+        this.notificationClient = notificationClient;
+        this.workOrderClient = workOrderClient;
+        this.candidatePolicy = candidatePolicy;
+        this.properties = properties;
+        this.mapper = mapper;
+        this.clock = clock;
+    }
+
+    @Override
+    @Transactional
+    public StartResult start(StartMatchingDTO dto, CurrentActor actor) {
+        requireRole(actor, ActorRole.SERVICE);
+        Optional<Matching> existing = matchings.findByRequestId(dto.requestId());
+        if (existing.isPresent()) {
+            return new StartResult(mapper.toDto(existing.get()), false);
+        }
+        Matching matching = new Matching(dto.requestId(), dto.serviceTypeId(), dto.zoneId(),
+                dto.latitude(), dto.longitude(), now());
+        return new StartResult(mapper.toDto(matchings.saveAndFlush(matching)), true);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public MatchingResponseDTO findByRequest(Long requestId, CurrentActor actor) {
+        requireRole(actor, ActorRole.SERVICE, ActorRole.ADMIN);
+        return matchings.findByRequestId(requestId)
+                .map(mapper::toDto)
+                .orElseThrow(() -> new ResourceNotFoundException("La urgencia no tiene emparejamiento."));
+    }
+
+    @Override
+    @Transactional
+    public void withdraw(Long requestId, CurrentActor actor) {
+        requireRole(actor, ActorRole.SERVICE);
+        matchings.lockByRequestId(requestId)
+                .filter(m -> !m.isClosed())
+                .ifPresent(m -> {
+                    m.withdraw(now());
+                    matchings.saveAndFlush(m);
+                    offers.withdrawOpen(m.getId(), null);
+                });
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Long> findDueMatchingIds() {
+        Instant now = now();
+        return matchings.findDueIds(now, now.minus(properties.unansweredAfter()),
+                now.minus(properties.keepOpenAfterWarning()));
+    }
+
+    @Override
+    @Transactional
+    public void processDue(Long matchingId) {
+        Optional<Matching> locked = matchings.lockForProcessing(matchingId);
+        if (locked.isEmpty() || locked.get().isClosed()) {
+            return;
+        }
+        Matching matching = locked.get();
+        Instant now = now();
+
+        // RF3.6: pasado el tiempo extra después del aviso, se cierra y se retiran las ofertas
+        if (matching.getStatus() == MatchingStatus.UNANSWERED
+                && !matching.getUnansweredAt().plus(properties.keepOpenAfterWarning()).isAfter(now)) {
+            matching.expire(now);
+            matchings.saveAndFlush(matching);
+            offers.withdrawOpen(matching.getId(), null);
+            log.info("Urgencia {} cerrada sin profesional", matching.getRequestId());
+            return;
+        }
+
+        // RF3.6: nadie aceptó en el tiempo configurable
+        if (matching.getStatus() == MatchingStatus.SEARCHING
+                && !matching.getStartedAt().plus(properties.unansweredAfter()).isAfter(now)) {
+            warnUnanswered(matching, now);
+        }
+
+        if (matching.getNextBatchAt() != null && !matching.getNextBatchAt().isAfter(now)) {
+            sendNextBatch(matching, now);
+        }
+        matchings.saveAndFlush(matching);
+    }
+
+    /** RF3.5: la siguiente tanda; si no queda nadie y ninguna oferta sigue abierta, se avisa (RF3.6). */
+    private void sendNextBatch(Matching matching, Instant now) {
+        List<RankedCandidate> batch = candidatePolicy.nextBatch(matching, findCandidates(matching),
+                offers.findProviderIdsByMatchingId(matching.getId()));
+        Instant expiresAt = now.plus(properties.batchDuration());
+        if (batch.isEmpty()) {
+            matching.setNextBatchAt(expiresAt); // se vuelve a buscar en la siguiente tanda por si alguien se conecta
+            if (matching.getStatus() == MatchingStatus.SEARCHING
+                    && offers.countByMatchingIdAndStatus(matching.getId(), OfferStatus.OFFERED) == 0) {
+                warnUnanswered(matching, now);
+            }
+            return;
+        }
+        int number = matching.startNextBatch(expiresAt);
+        List<Offer> sent = batch.stream()
+                .map(c -> new Offer(matching, c.providerId(), number, c.distanceMeters(), now, expiresAt))
+                .toList();
+        offers.saveAll(sent);
+        notificationClient.notifyUrgentOffer(matching, batch.stream().map(RankedCandidate::providerId).toList());
+    }
+
+    /** RNF-12: si provider-service no responde, la urgencia se trata como sin candidatos. */
+    private List<ProviderCandidate> findCandidates(Matching matching) {
+        try {
+            return providerDirectory.findAvailableProviders(matching.getServiceTypeId(), matching.getZoneId());
+        } catch (DependencyUnavailableException ex) {
+            log.warn("provider-service no respondió para la urgencia {}: {}", matching.getRequestId(), ex.getMessage());
+            return List.of();
+        }
+    }
+
+    /** RF3.6: si work-order-service no responde, se reintenta en la siguiente pasada del temporizador. */
+    private void warnUnanswered(Matching matching, Instant now) {
+        try {
+            workOrderClient.notifyUnanswered(matching.getRequestId());
+            matching.markUnanswered(now);
+        } catch (DependencyUnavailableException ex) {
+            log.warn("No se pudo avisar la urgencia {} sin respuesta: {}", matching.getRequestId(), ex.getMessage());
+        }
+    }
+
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.SECONDS);
+    }
+
+    static void requireRole(CurrentActor actor, ActorRole... allowed) {
+        for (ActorRole role : allowed) {
+            if (actor.is(role)) {
+                return;
+            }
+        }
+        throw new ForbiddenOperationException("No tienes permiso para realizar esta acción.");
+    }
+}
