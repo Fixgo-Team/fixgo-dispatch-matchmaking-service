@@ -1,0 +1,41 @@
+# Entorno local del servicio de despacho: su propia base MySQL (BD-01) y la API.
+# Uso: cp .env.example .env && docker compose up --build
+services:
+  dispatch-db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ${DB_NAME}
+      MYSQL_USER: ${DB_USERNAME}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    ports:
+      - "${DB_HOST_PORT:-3308}:3306"
+    volumes:
+      - dispatch-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  dispatch-service:
+    build: .
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-8087}
+      DB_HOST: dispatch-db
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-fixgo-dev}
+      JWT_USER_ID_CLAIM: ${JWT_USER_ID_CLAIM:-userId}
+      JWT_ROLE_CLAIM: ${JWT_ROLE_CLAIM:-role}
+    ports:
+      - "${SERVER_PORT:-8087}:${SERVER_PORT:-8087}"
+    depends_on:
+      dispatch-db:
+        condition: service_healthy
+
+volumes:
+  dispatch-db-data:
