@@ -24,6 +24,7 @@ import co.fixgo.dispatch.repositories.MatchingRepository;
 import co.fixgo.dispatch.repositories.OfferRepository;
 import co.fixgo.dispatch.security.ActorRole;
 import co.fixgo.dispatch.security.CurrentActor;
+import co.fixgo.dispatch.services.AuditService;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -53,6 +54,8 @@ class OfferServiceImplTest {
     private OfferRepository offers;
     @Mock
     private WorkOrderClient workOrderClient;
+    @Mock
+    private AuditService audit;
 
     private OfferServiceImpl service;
     private Matching matching;
@@ -60,7 +63,7 @@ class OfferServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new OfferServiceImpl(matchings, offers, workOrderClient, new DispatchMapper(),
+        service = new OfferServiceImpl(matchings, offers, workOrderClient, new DispatchMapper(), audit,
                 Clock.fixed(NOW, ZoneOffset.UTC));
         matching = new Matching(10L, 7L, 3L, new BigDecimal("2.9273"), new BigDecimal("-75.2819"), NOW);
         matching.setId(1L);
@@ -101,6 +104,7 @@ class OfferServiceImplTest {
         assertThat(matching.getAssignedProviderId()).isEqualTo(101L);
         verify(workOrderClient).assignProvider(10L, 101L);
         verify(offers).withdrawOpen(1L, 5L);
+        verify(audit).record(PROVIDER, "OFFER_ACCEPTED", "offers", 10L, "oferta 5");
     }
 
     @Test

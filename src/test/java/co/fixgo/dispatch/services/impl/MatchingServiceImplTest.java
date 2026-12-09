@@ -31,6 +31,7 @@ import co.fixgo.dispatch.repositories.MatchingRepository;
 import co.fixgo.dispatch.repositories.OfferRepository;
 import co.fixgo.dispatch.security.ActorRole;
 import co.fixgo.dispatch.security.CurrentActor;
+import co.fixgo.dispatch.services.AuditService;
 import co.fixgo.dispatch.services.MatchingService.StartResult;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -70,6 +71,8 @@ class MatchingServiceImplTest {
     private WorkOrderClient workOrderClient;
     @Mock
     private ZoneResolver zoneResolver;
+    @Mock
+    private AuditService audit;
 
     private MatchingServiceImpl service;
 
@@ -77,7 +80,7 @@ class MatchingServiceImplTest {
     void setUp() {
         DispatchProperties properties = DispatchProperties.defaults();
         service = new MatchingServiceImpl(matchings, offers, providerDirectory, notificationClient, workOrderClient, zoneResolver,
-                new CandidatePolicy(properties), properties, new DispatchMapper(),
+                new CandidatePolicy(properties), properties, new DispatchMapper(), audit,
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -255,6 +258,7 @@ class MatchingServiceImplTest {
                 })
                 .extracting(Offer::getProviderId).doesNotContain(106L);
         verify(notificationClient).notifyUrgentOffer(m, List.of(101L, 102L, 103L, 104L, 105L));
+        verify(audit).record(MatchingServiceImpl.SYSTEM, "BATCH_SENT", "matchings", 10L, "tanda 1: 5 profesionales");
         assertThat(m.getCurrentBatch()).isEqualTo(1);
         assertThat(m.getNextBatchAt()).isEqualTo(NOW.plusSeconds(60));
         verify(matchings).saveAndFlush(m);
@@ -359,6 +363,7 @@ class MatchingServiceImplTest {
         assertThat(m.getStatus()).isEqualTo(MatchingStatus.EXPIRED);
         verify(offers).withdrawOpen(1L, null);
         verify(workOrderClient).cancelUnanswered(10L, MatchingServiceImpl.EXPIRY_REASON);
+        verify(audit).record(MatchingServiceImpl.SYSTEM, "MATCHING_EXPIRED", "matchings", 10L, MatchingServiceImpl.EXPIRY_REASON);
         verifyNoInteractions(providerDirectory);
     }
 

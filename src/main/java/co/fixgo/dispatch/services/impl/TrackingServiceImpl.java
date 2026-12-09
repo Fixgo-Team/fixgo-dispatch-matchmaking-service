@@ -14,6 +14,7 @@ import co.fixgo.dispatch.repositories.ProviderPositionRepository;
 import co.fixgo.dispatch.repositories.TrackingRepository;
 import co.fixgo.dispatch.security.ActorRole;
 import co.fixgo.dispatch.security.CurrentActor;
+import co.fixgo.dispatch.services.AuditService;
 import co.fixgo.dispatch.services.TrackingService;
 import java.time.Clock;
 import java.time.Duration;
@@ -37,13 +38,15 @@ public class TrackingServiceImpl implements TrackingService {
     private final ProviderPositionRepository positions;
     private final TrackingRepository trackings;
     private final RouteClient routeClient;
+    private final AuditService audit;
     private final Clock clock;
 
     public TrackingServiceImpl(ProviderPositionRepository positions, TrackingRepository trackings,
-                               RouteClient routeClient, Clock clock) {
+                               RouteClient routeClient, AuditService audit, Clock clock) {
         this.positions = positions;
         this.trackings = trackings;
         this.routeClient = routeClient;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -69,7 +72,9 @@ public class TrackingServiceImpl implements TrackingService {
         MatchingServiceImpl.requireRole(actor, ActorRole.SERVICE);
         Tracking tracking = trackings.findByRequestId(dto.requestId()).orElseGet(() -> new Tracking(dto.requestId()));
         tracking.start(dto.providerId(), dto.clientId(), dto.latitude(), dto.longitude(), now());
-        return toView(trackings.save(tracking));
+        Tracking saved = trackings.save(tracking);
+        audit.record(actor, "TRACKING_STARTED", "trackings", saved.getRequestId(), "profesional " + saved.getProviderId());
+        return toView(saved);
     }
 
     @Override
@@ -79,6 +84,7 @@ public class TrackingServiceImpl implements TrackingService {
         trackings.findByRequestId(requestId).filter(Tracking::isActive).ifPresent(tracking -> {
             tracking.end(now());
             trackings.save(tracking);
+            audit.record(actor, "TRACKING_ENDED", "trackings", requestId, null);
         });
     }
 

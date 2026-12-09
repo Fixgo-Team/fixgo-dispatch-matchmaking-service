@@ -22,6 +22,7 @@ import co.fixgo.dispatch.repositories.ProviderPositionRepository;
 import co.fixgo.dispatch.repositories.TrackingRepository;
 import co.fixgo.dispatch.security.ActorRole;
 import co.fixgo.dispatch.security.CurrentActor;
+import co.fixgo.dispatch.services.AuditService;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -46,7 +47,8 @@ class TrackingServiceImplTest {
     private final ProviderPositionRepository positions = mock(ProviderPositionRepository.class);
     private final TrackingRepository trackings = mock(TrackingRepository.class);
     private final RouteClient routeClient = mock(RouteClient.class);
-    private final TrackingServiceImpl service = new TrackingServiceImpl(positions, trackings, routeClient,
+    private final AuditService audit = mock(AuditService.class);
+    private final TrackingServiceImpl service = new TrackingServiceImpl(positions, trackings, routeClient, audit,
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     private Tracking tracking;
@@ -186,6 +188,8 @@ class TrackingServiceImplTest {
         service.end(10L, SERVICE);
         assertThat(tracking.getStatus()).isEqualTo(Tracking.Status.ENDED);
         assertThat(tracking.getEndedAt()).isEqualTo(NOW);
+        verify(audit).record(SERVICE, "TRACKING_ENDED", "trackings", 10L, null);
+        verify(audit).record(SERVICE, "TRACKING_STARTED", "trackings", 11L, "profesional 202");
 
         // Repetirla no cambia nada
         Instant endedAt = tracking.getEndedAt();
