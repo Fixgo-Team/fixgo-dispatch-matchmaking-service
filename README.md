@@ -51,6 +51,22 @@ Todas las respuestas usan el envoltorio `ApiResponse` (`success`, `data`, `error
 - Nunca dos ofertas aceptadas para la misma urgencia: la columna generada `accepted_request_id` tiene un `UNIQUE`.
 - Solo un emparejamiento `ASSIGNED` tiene profesional asignado: `CHECK`.
 
+## Posición en vivo y seguimiento (RF4.10 a RF4.12)
+
+| Método | Ruta | Quién | Para qué |
+|---|---|---|---|
+| `PUT` | `/api/v1/positions/me` | PROVIDER | Publica su posición `{latitude, longitude, accuracyMeters}` cada 5 s; reemplaza la anterior |
+| `DELETE` | `/api/v1/positions/me` | PROVIDER | Deja de publicar; la posición se borra |
+| `POST` | `/api/v1/trackings` | SERVICE | work-order-service avisa que la solicitud va en camino |
+| `POST` | `/api/v1/trackings/{requestId}/end` | SERVICE | La solicitud dejó de ir en camino |
+| `GET` | `/api/v1/trackings/{requestId}` | El cliente de la solicitud (solo mientras va en camino), el profesional asignado y el administrador | Posición, distancia y llegada |
+
+- **Sin historial:** solo se guarda la última posición de cada profesional (RNF-19).
+- **Desactualizada:** la respuesta marca `stale` si la última lectura tiene más de 30 s (IU-11).
+- **Aproximada:** marca `approximate` si la lectura tiene más de 15 m de error (RNF-08).
+- **Distancia y llegada:** sin ruta de Google Maps, `routeSource` es `STRAIGHT_LINE` y `etaSeconds` va en `null`. Es la alternativa de RNF-14. `FakeRouteClient` se reemplaza por el cliente de Maps sin tocar el servicio.
+- **Firebase:** la posición está en MySQL mientras se integra Firebase Realtime Database (BD-07), con las mismas reglas.
+
 ## Conexión con work-order-service
 
 `WorkOrderRestClient` llama a `fixgo-request-service`:
