@@ -73,6 +73,31 @@ public class WorkOrderRestClient implements WorkOrderClient {
         }
     }
 
+    /** Cuerpo que espera PATCH /api/v1/requests/{id}/cancel (CancelRequestDTO de request-service). */
+    record Cancel(String reason) {
+    }
+
+    @Override
+    public void cancelUnanswered(Long requestId, String reason) {
+        try {
+            restClient.patch()
+                    .uri("/api/v1/requests/{id}/cancel", requestId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(new Cancel(reason))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientResponseException ex) {
+            if (noLongerWaiting(ex)) {
+                log.info("La urgencia {} ya no espera profesional: no se cancela (HTTP {})",
+                        requestId, ex.getStatusCode().value());
+                return;
+            }
+            throw unavailable("No se pudo cancelar la urgencia sin respuesta.", ex);
+        } catch (RestClientException ex) {
+            throw unavailable("No se pudo cancelar la urgencia sin respuesta.", ex);
+        }
+    }
+
     private static boolean noLongerWaiting(RestClientResponseException ex) {
         return ex.getStatusCode().isSameCodeAs(HttpStatus.CONFLICT) || ex.getStatusCode().isSameCodeAs(HttpStatus.NOT_FOUND);
     }

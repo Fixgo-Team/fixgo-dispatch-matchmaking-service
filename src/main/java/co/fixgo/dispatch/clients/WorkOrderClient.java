@@ -18,4 +18,12 @@ public interface WorkOrderClient {
      * @throws co.fixgo.dispatch.exceptions.DependencyUnavailableException si no responde a tiempo
      */
     void notifyUnanswered(Long requestId);
+
+    /**
+     * RF3.6: pasados 60 minutos desde el aviso sin que el cliente decida, la urgencia se cancela con el motivo.
+     * Si la urgencia ya no espera profesional (409 o 404), no hay nada que cancelar.
+     *
+     * @throws co.fixgo.dispatch.exceptions.DependencyUnavailableException si no responde a tiempo
+     */
+    void cancelUnanswered(Long requestId, String reason);
 }

@@ -98,6 +98,25 @@ class WorkOrderRestClientTest {
     }
 
     @Test
+    void cancelUnansweredCancelsWithTheReason() {
+        server.expect(requestTo(BASE + "/api/v1/requests/10/cancel"))
+                .andExpect(method(HttpMethod.PATCH))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer token-de-servicio"))
+                .andExpect(jsonPath("$.reason").value("Nadie aceptó"))
+                .andRespond(withSuccess());
+        server.expect(requestTo(BASE + "/api/v1/requests/11/cancel")).andRespond(withStatus(HttpStatus.CONFLICT));
+        server.expect(requestTo(BASE + "/api/v1/requests/12/cancel")).andRespond(withServerError());
+        server.expect(requestTo(BASE + "/api/v1/requests/13/cancel"))
+                .andRespond(withException(new SocketTimeoutException("Read timed out")));
+
+        client.cancelUnanswered(10L, "Nadie aceptó");
+        assertThatCode(() -> client.cancelUnanswered(11L, "x")).doesNotThrowAnyException();
+        assertThatThrownBy(() -> client.cancelUnanswered(12L, "x")).isInstanceOf(DependencyUnavailableException.class);
+        assertThatThrownBy(() -> client.cancelUnanswered(13L, "x")).isInstanceOf(DependencyUnavailableException.class);
+        server.verify();
+    }
+
+    @Test
     void theWarningIsSkippedIfTheUrgencyIsNoLongerWaiting() {
         server.expect(requestTo(BASE + "/api/v1/requests/10/unanswered")).andRespond(withStatus(HttpStatus.CONFLICT));
         server.expect(requestTo(BASE + "/api/v1/requests/11/unanswered")).andRespond(withStatus(HttpStatus.NOT_FOUND));
