@@ -4,12 +4,14 @@ import co.fixgo.dispatch.clients.NotificationClient;
 import co.fixgo.dispatch.clients.ProviderCandidate;
 import co.fixgo.dispatch.clients.ProviderDirectory;
 import co.fixgo.dispatch.clients.WorkOrderClient;
+import co.fixgo.dispatch.clients.ZoneResolver;
 import co.fixgo.dispatch.config.DispatchProperties;
 import co.fixgo.dispatch.dto.MatchingResponseDTO;
 import co.fixgo.dispatch.dto.StartMatchingDTO;
 import co.fixgo.dispatch.exceptions.DependencyUnavailableException;
 import co.fixgo.dispatch.exceptions.ForbiddenOperationException;
 import co.fixgo.dispatch.exceptions.ResourceNotFoundException;
+import co.fixgo.dispatch.exceptions.ZoneNotResolvedException;
 import co.fixgo.dispatch.mappers.DispatchMapper;
 import co.fixgo.dispatch.models.Matching;
 import co.fixgo.dispatch.models.MatchingStatus;
@@ -48,6 +50,7 @@ public class MatchingServiceImpl implements MatchingService {
     private final ProviderDirectory providerDirectory;
     private final NotificationClient notificationClient;
     private final WorkOrderClient workOrderClient;
+    private final ZoneResolver zoneResolver;
     private final CandidatePolicy candidatePolicy;
     private final DispatchProperties properties;
     private final DispatchMapper mapper;
@@ -55,13 +58,14 @@ public class MatchingServiceImpl implements MatchingService {
 
     public MatchingServiceImpl(MatchingRepository matchings, OfferRepository offers,
                                ProviderDirectory providerDirectory, NotificationClient notificationClient,
-                               WorkOrderClient workOrderClient, CandidatePolicy candidatePolicy,
+                               WorkOrderClient workOrderClient, ZoneResolver zoneResolver, CandidatePolicy candidatePolicy,
                                DispatchProperties properties, DispatchMapper mapper, Clock clock) {
         this.matchings = matchings;
         this.offers = offers;
         this.providerDirectory = providerDirectory;
         this.notificationClient = notificationClient;
         this.workOrderClient = workOrderClient;
+        this.zoneResolver = zoneResolver;
         this.candidatePolicy = candidatePolicy;
         this.properties = properties;
         this.mapper = mapper;
@@ -76,7 +80,8 @@ public class MatchingServiceImpl implements MatchingService {
         if (existing.isPresent()) {
             return new StartResult(mapper.toDto(existing.get()), false);
         }
-        Matching matching = new Matching(dto.requestId(), dto.serviceTypeId(), dto.zoneId(),
+        Long zoneId = dto.zoneId() != null ? dto.zoneId() : resolveZone(dto);
+        Matching matching = new Matching(dto.requestId(), dto.serviceTypeId(), zoneId,
                 dto.latitude(), dto.longitude(), now());
         return new StartResult(mapper.toDto(matchings.saveAndFlush(matching)), true);
     }
@@ -169,6 +174,16 @@ public class MatchingServiceImpl implements MatchingService {
                 .toList();
         offers.saveAll(sent);
         notificationClient.notifyUrgentOffer(matching, batch.stream().map(RankedCandidate::providerId).toList());
+    }
+
+    /** RF2.9 y RNF-14: si la zona no se puede resolver, o Maps no responde, la app pide municipio y barrio. */
+    private Long resolveZone(StartMatchingDTO dto) {
+        try {
+            return zoneResolver.resolveZone(dto.latitude(), dto.longitude()).orElseThrow(ZoneNotResolvedException::new);
+        } catch (DependencyUnavailableException ex) {
+            log.warn("No se pudo resolver la zona de la urgencia {}: {}", dto.requestId(), ex.getMessage());
+            throw new ZoneNotResolvedException();
+        }
     }
 
     /** RNF-12: si provider-service no responde, la urgencia se trata como sin candidatos. */
