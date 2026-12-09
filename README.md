@@ -51,9 +51,28 @@ Todas las respuestas usan el envoltorio `ApiResponse` (`success`, `data`, `error
 - Nunca dos ofertas aceptadas para la misma urgencia: la columna generada `accepted_request_id` tiene un `UNIQUE`.
 - Solo un emparejamiento `ASSIGNED` tiene profesional asignado: `CHECK`.
 
+## Conexión con work-order-service
+
+`WorkOrderRestClient` llama a `fixgo-request-service`:
+
+| Cuándo | Llamada | Respuesta de request-service |
+|---|---|---|
+| El primer profesional acepta (RF3.5) | `PATCH /api/v1/requests/{id}/status` con `{"status":"ACCEPTED","providerId":…}` | 409 o 404 (la urgencia ya no espera): el profesional recibe `409 REQUEST_NOT_AVAILABLE` y no queda asignado |
+| Nadie aceptó o no hubo candidatos (RF3.6) | `POST /api/v1/requests/{id}/unanswered` | 409 o 404: el aviso ya no aplica y no se reintenta |
+
+Cualquier otro error, o no responder en 2 s, cuenta como dependencia no disponible (RNF-12):
+- **Al aceptar:** no se guarda nada y el profesional puede volver a intentar.
+- **Al avisar:** el temporizador reintenta en la siguiente pasada.
+
+| Variable | Para qué | Si falta |
+|---|---|---|
+| `WORK_ORDER_BASE_URL` | Dirección de request-service, por ejemplo `http://request-service:8084` | Se usa `FakeWorkOrderClient`, que solo escribe en el log |
+| `SERVICE_TOKEN` | JWT con rol `SERVICE` que se envía como `Authorization: Bearer` (provisional, Q-016) | Las llamadas van sin token |
+| `CLIENTS_TIMEOUT` | Tiempo máximo por llamada | `2s` |
+
 ## Clientes simulados (temporales)
 
-`provider-service`, `notification-service` y la conexión con `work-order-service` todavía no tienen API. Mientras tanto se usan implementaciones `Fake*` que solo escriben en el log:
+`provider-service` y `notification-service` todavía no tienen API. Mientras tanto se usan implementaciones `Fake*` que solo escriben en el log:
 - `FakeProviderDirectory` devuelve 8 profesionales de ejemplo alrededor del centro de Neiva. Uno tiene una lectura imprecisa y otro está a unos 19 km, para comprobar los filtros.
 
 Cada simulación se reemplaza con un cliente REST que implemente la misma interfaz de `clients/`, sin tocar los servicios.
