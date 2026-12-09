@@ -23,6 +23,7 @@ import co.fixgo.dispatch.repositories.MatchingRepository;
 import co.fixgo.dispatch.repositories.OfferRepository;
 import co.fixgo.dispatch.security.ActorRole;
 import co.fixgo.dispatch.security.CurrentActor;
+import co.fixgo.dispatch.services.AuditService;
 import co.fixgo.dispatch.services.MatchingService;
 import java.time.Clock;
 import java.time.Instant;
@@ -43,6 +44,10 @@ public class MatchingServiceImpl implements MatchingService {
     private static final Logger log = LoggerFactory.getLogger(MatchingServiceImpl.class);
 
     /** RF3.6: motivo de la cancelación cuando nadie aceptó y el cliente no decidió. */
+    /** Las tandas, avisos y cierres los hace el temporizador, no una persona. */
+    static final CurrentActor SYSTEM = new CurrentActor(null, ActorRole.SERVICE);
+    static final String MODULE = "matchings";
+
     static final String EXPIRY_REASON = "Nadie aceptó la urgencia y el cliente no la convirtió ni la canceló (RF3.6).";
 
     private final MatchingRepository matchings;
@@ -54,12 +59,13 @@ public class MatchingServiceImpl implements MatchingService {
     private final CandidatePolicy candidatePolicy;
     private final DispatchProperties properties;
     private final DispatchMapper mapper;
+    private final AuditService audit;
     private final Clock clock;
 
     public MatchingServiceImpl(MatchingRepository matchings, OfferRepository offers,
                                ProviderDirectory providerDirectory, NotificationClient notificationClient,
                                WorkOrderClient workOrderClient, ZoneResolver zoneResolver, CandidatePolicy candidatePolicy,
-                               DispatchProperties properties, DispatchMapper mapper, Clock clock) {
+                               DispatchProperties properties, DispatchMapper mapper, AuditService audit, Clock clock) {
         this.matchings = matchings;
         this.offers = offers;
         this.providerDirectory = providerDirectory;
@@ -69,6 +75,7 @@ public class MatchingServiceImpl implements MatchingService {
         this.candidatePolicy = candidatePolicy;
         this.properties = properties;
         this.mapper = mapper;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -83,7 +90,9 @@ public class MatchingServiceImpl implements MatchingService {
         Long zoneId = dto.zoneId() != null ? dto.zoneId() : resolveZone(dto);
         Matching matching = new Matching(dto.requestId(), dto.serviceTypeId(), zoneId,
                 dto.latitude(), dto.longitude(), now());
-        return new StartResult(mapper.toDto(matchings.saveAndFlush(matching)), true);
+        Matching saved = matchings.saveAndFlush(matching);
+        audit.record(actor, "MATCHING_STARTED", MODULE, saved.getRequestId(), "zona " + saved.getZoneId());
+        return new StartResult(mapper.toDto(saved), true);
     }
 
     @Override
@@ -105,6 +114,7 @@ public class MatchingServiceImpl implements MatchingService {
                     m.withdraw(now());
                     matchings.saveAndFlush(m);
                     offers.withdrawOpen(m.getId(), null);
+                    audit.record(actor, "MATCHING_WITHDRAWN", MODULE, m.getRequestId(), null);
                 });
     }
 
@@ -139,6 +149,7 @@ public class MatchingServiceImpl implements MatchingService {
             matching.expire(now);
             matchings.saveAndFlush(matching);
             offers.withdrawOpen(matching.getId(), null);
+            audit.record(SYSTEM, "MATCHING_EXPIRED", MODULE, matching.getRequestId(), EXPIRY_REASON);
             log.info("Urgencia {} cerrada sin profesional", matching.getRequestId());
             return;
         }
@@ -174,6 +185,7 @@ public class MatchingServiceImpl implements MatchingService {
                 .toList();
         offers.saveAll(sent);
         notificationClient.notifyUrgentOffer(matching, batch.stream().map(RankedCandidate::providerId).toList());
+        audit.record(SYSTEM, "BATCH_SENT", MODULE, matching.getRequestId(), "tanda " + number + ": " + batch.size() + " profesionales");
     }
 
     /** RF2.9 y RNF-14: si la zona no se puede resolver, o Maps no responde, la app pide municipio y barrio. */
@@ -201,6 +213,7 @@ public class MatchingServiceImpl implements MatchingService {
         try {
             workOrderClient.notifyUnanswered(matching.getRequestId());
             matching.markUnanswered(now);
+            audit.record(SYSTEM, "URGENCY_UNANSWERED", MODULE, matching.getRequestId(), null);
         } catch (DependencyUnavailableException ex) {
             log.warn("No se pudo avisar la urgencia {} sin respuesta: {}", matching.getRequestId(), ex.getMessage());
         }

@@ -13,6 +13,7 @@ import co.fixgo.dispatch.repositories.MatchingRepository;
 import co.fixgo.dispatch.repositories.OfferRepository;
 import co.fixgo.dispatch.security.ActorRole;
 import co.fixgo.dispatch.security.CurrentActor;
+import co.fixgo.dispatch.services.AuditService;
 import co.fixgo.dispatch.services.OfferService;
 import java.time.Clock;
 import java.time.Instant;
@@ -32,14 +33,16 @@ public class OfferServiceImpl implements OfferService {
     private final OfferRepository offers;
     private final WorkOrderClient workOrderClient;
     private final DispatchMapper mapper;
+    private final AuditService audit;
     private final Clock clock;
 
     public OfferServiceImpl(MatchingRepository matchings, OfferRepository offers, WorkOrderClient workOrderClient,
-                            DispatchMapper mapper, Clock clock) {
+                            DispatchMapper mapper, AuditService audit, Clock clock) {
         this.matchings = matchings;
         this.offers = offers;
         this.workOrderClient = workOrderClient;
         this.mapper = mapper;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -69,6 +72,7 @@ public class OfferServiceImpl implements OfferService {
         offers.saveAndFlush(offer);
         matchings.saveAndFlush(matching);
         offers.withdrawOpen(matching.getId(), offer.getId());
+        audit.record(actor, "OFFER_ACCEPTED", "offers", offer.getRequestId(), "oferta " + offer.getId());
         return mapper.toDto(offer);
     }
 
@@ -81,6 +85,7 @@ public class OfferServiceImpl implements OfferService {
         Instant now = now();
         offer.reject(now);
         offers.saveAndFlush(offer);
+        audit.record(actor, "OFFER_REJECTED", "offers", offer.getRequestId(), "oferta " + offer.getId());
         // Si todos descartaron, la siguiente tanda sale ya, sin esperar los 60 s
         if (matching.getStatus().acceptsOffers()
                 && offers.countByMatchingIdAndStatus(matching.getId(), OfferStatus.OFFERED) == 0) {

@@ -51,6 +51,15 @@ Todas las respuestas usan el envoltorio `ApiResponse` (`success`, `data`, `error
 - Nunca dos ofertas aceptadas para la misma urgencia: la columna generada `accepted_request_id` tiene un `UNIQUE`.
 - Solo un emparejamiento `ASSIGNED` tiene profesional asignado: `CHECK`.
 
+## Auditoría (RF7.1, BD-06)
+
+`audit_log` tiene la misma estructura que en los demás servicios y solo admite inserciones.
+- **Emparejamientos:** se registra cuando empieza, se retira, se avisa sin respuesta y se cierra (`MATCHING_STARTED`, `MATCHING_WITHDRAWN`, `URGENCY_UNANSWERED`, `MATCHING_EXPIRED`).
+- **Tandas y ofertas:** cada tanda enviada (`BATCH_SENT`) y cada oferta aceptada o rechazada (`OFFER_ACCEPTED`, `OFFER_REJECTED`).
+- **Seguimiento:** cuándo empieza y cuándo termina (`TRACKING_STARTED`, `TRACKING_ENDED`).
+- **Lo que hace el temporizador** queda con rol `SERVICE` y sin usuario.
+- **Consulta:** `GET /api/v1/audit?from=&to=&userId=&action=&module=&limit=`, solo para `ADMIN` y `SERVICE` (`auth-service` combina las de todos los servicios). Cada registro indica `service: "dispatch-matchmaking"`.
+
 ## Posición en vivo y seguimiento (RF4.10 a RF4.12)
 
 | Método | Ruta | Quién | Para qué |
