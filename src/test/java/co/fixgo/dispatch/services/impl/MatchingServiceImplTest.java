@@ -14,6 +14,8 @@ import co.fixgo.dispatch.clients.NotificationClient;
 import co.fixgo.dispatch.clients.ProviderCandidate;
 import co.fixgo.dispatch.clients.ProviderDirectory;
 import co.fixgo.dispatch.clients.WorkOrderClient;
+import co.fixgo.dispatch.clients.ZoneResolver;
+import co.fixgo.dispatch.exceptions.ZoneNotResolvedException;
 import co.fixgo.dispatch.config.DispatchProperties;
 import co.fixgo.dispatch.dto.StartMatchingDTO;
 import co.fixgo.dispatch.exceptions.DependencyUnavailableException;
@@ -66,13 +68,15 @@ class MatchingServiceImplTest {
     private NotificationClient notificationClient;
     @Mock
     private WorkOrderClient workOrderClient;
+    @Mock
+    private ZoneResolver zoneResolver;
 
     private MatchingServiceImpl service;
 
     @BeforeEach
     void setUp() {
         DispatchProperties properties = DispatchProperties.defaults();
-        service = new MatchingServiceImpl(matchings, offers, providerDirectory, notificationClient, workOrderClient,
+        service = new MatchingServiceImpl(matchings, offers, providerDirectory, notificationClient, workOrderClient, zoneResolver,
                 new CandidatePolicy(properties), properties, new DispatchMapper(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
@@ -114,6 +118,35 @@ class MatchingServiceImplTest {
         assertThat(result.matching().status()).isEqualTo(MatchingStatus.SEARCHING);
         assertThat(result.matching().nextBatchAt()).isEqualTo(NOW);
         assertThat(result.matching().requestId()).isEqualTo(10L);
+    }
+
+    @Test
+    void withoutAZoneDispatchResolvesItFromThePoint() {
+        StartMatchingDTO noZone = new StartMatchingDTO(10L, 7L, null, new BigDecimal("2.927300"), new BigDecimal("-75.281900"));
+        when(matchings.findByRequestId(10L)).thenReturn(Optional.empty());
+        when(zoneResolver.resolveZone(noZone.latitude(), noZone.longitude())).thenReturn(Optional.of(4L));
+        when(matchings.saveAndFlush(any(Matching.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.start(noZone, SERVICE);
+
+        org.mockito.ArgumentCaptor<Matching> captor = org.mockito.ArgumentCaptor.forClass(Matching.class);
+        verify(matchings).saveAndFlush(captor.capture());
+        assertThat(captor.getValue().getZoneId()).isEqualTo(4L);
+    }
+
+    @Test
+    void anUnresolvedZoneAsksTheClientForIt() {
+        StartMatchingDTO noZone = new StartMatchingDTO(10L, 7L, null, new BigDecimal("2.927300"), new BigDecimal("-75.281900"));
+        when(matchings.findByRequestId(10L)).thenReturn(Optional.empty());
+        when(zoneResolver.resolveZone(noZone.latitude(), noZone.longitude()))
+                .thenReturn(Optional.empty())
+                .thenThrow(new DependencyUnavailableException("google-maps", "sin respuesta"));
+
+        assertThatThrownBy(() -> service.start(noZone, SERVICE))
+                .isInstanceOfSatisfying(ZoneNotResolvedException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("ZONE_NOT_RESOLVED"));
+        assertThatThrownBy(() -> service.start(noZone, SERVICE)).isInstanceOf(ZoneNotResolvedException.class);
+        verify(matchings, never()).saveAndFlush(any());
     }
 
     @Test

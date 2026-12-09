@@ -9,7 +9,7 @@ import java.math.BigDecimal;
 
 /**
  * Lo que envía work-order-service para emparejar una urgencia recién creada (RF3.5).
- * La zona ya viene resuelta; la geocodificación inversa con Google Maps (RF2.9) queda para después.
+ * Si la zona no viene, dispatch la resuelve desde el punto (RF2.9); si no puede, responde 400 ZONE_NOT_RESOLVED.
  */
 public record StartMatchingDTO(
         @NotNull(message = "La solicitud es obligatoria.")
@@ -20,7 +20,7 @@ public record StartMatchingDTO(
         @Positive(message = "El subservicio no es válido.")
         Long serviceTypeId,
 
-        @NotNull(message = "La zona es obligatoria.")
+        // RF2.9: opcional; si falta, dispatch la resuelve desde el punto
         @Positive(message = "La zona no es válida.")
         Long zoneId,
 
