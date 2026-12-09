@@ -17,6 +17,11 @@ public class FakeWorkOrderClient implements WorkOrderClient {
     }
 
     @Override
+    public void cancelUnanswered(Long requestId, String reason) {
+        log.info("Work order simulado: urgencia {} cancelada ({})", requestId, reason);
+    }
+
+    @Override
     public void notifyUnanswered(Long requestId) {
         log.info("Work order simulado: la urgencia {} quedó sin respuesta", requestId);
     }

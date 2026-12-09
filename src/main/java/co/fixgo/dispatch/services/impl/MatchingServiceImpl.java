@@ -40,6 +40,9 @@ public class MatchingServiceImpl implements MatchingService {
 
     private static final Logger log = LoggerFactory.getLogger(MatchingServiceImpl.class);
 
+    /** RF3.6: motivo de la cancelación cuando nadie aceptó y el cliente no decidió. */
+    static final String EXPIRY_REASON = "Nadie aceptó la urgencia y el cliente no la convirtió ni la canceló (RF3.6).";
+
     private final MatchingRepository matchings;
     private final OfferRepository offers;
     private final ProviderDirectory providerDirectory;
@@ -118,9 +121,16 @@ public class MatchingServiceImpl implements MatchingService {
         Matching matching = locked.get();
         Instant now = now();
 
-        // RF3.6: pasado el tiempo extra después del aviso, se cierra y se retiran las ofertas
+        // RF3.6: pasado el tiempo extra después del aviso, se cancela la urgencia, se cierra y se retiran las ofertas
         if (matching.getStatus() == MatchingStatus.UNANSWERED
                 && !matching.getUnansweredAt().plus(properties.keepOpenAfterWarning()).isAfter(now)) {
+            try {
+                workOrderClient.cancelUnanswered(matching.getRequestId(), EXPIRY_REASON);
+            } catch (DependencyUnavailableException ex) {
+                // Se reintenta en la siguiente pasada: la urgencia no debe quedar abierta en work-order-service
+                log.warn("No se pudo cancelar la urgencia {}: {}", matching.getRequestId(), ex.getMessage());
+                return;
+            }
             matching.expire(now);
             matchings.saveAndFlush(matching);
             offers.withdrawOpen(matching.getId(), null);

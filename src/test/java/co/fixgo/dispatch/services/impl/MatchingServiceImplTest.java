@@ -325,7 +325,22 @@ class MatchingServiceImplTest {
 
         assertThat(m.getStatus()).isEqualTo(MatchingStatus.EXPIRED);
         verify(offers).withdrawOpen(1L, null);
-        verifyNoInteractions(providerDirectory, workOrderClient);
+        verify(workOrderClient).cancelUnanswered(10L, MatchingServiceImpl.EXPIRY_REASON);
+        verifyNoInteractions(providerDirectory);
+    }
+
+    @Test
+    void ifTheCancellationFailsTheMatchingStaysOpenAndIsRetried() {
+        Matching m = matching(NOW.minus(Duration.ofMinutes(70)));
+        m.markUnanswered(NOW.minus(Duration.ofMinutes(60)));
+        when(matchings.lockForProcessing(1L)).thenReturn(Optional.of(m));
+        doThrow(new DependencyUnavailableException("work-order-service", "sin respuesta"))
+                .when(workOrderClient).cancelUnanswered(10L, MatchingServiceImpl.EXPIRY_REASON);
+
+        service.processDue(1L);
+
+        assertThat(m.getStatus()).isEqualTo(MatchingStatus.UNANSWERED);
+        verify(offers, never()).withdrawOpen(any(), any());
     }
 
     @Test
