@@ -2,13 +2,11 @@ package co.fixgo.dispatch.clients;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 /**
- * Implementación TEMPORAL mientras se conecta con fixgo-request-service: acepta todo y solo escribe en el log.
- * Se reemplaza por WorkOrderRestClient sin tocar los servicios.
+ * Cliente simulado: acepta todo y solo escribe en el log. ClientsConfig lo usa cuando WORK_ORDER_BASE_URL no
+ * está configurada (desarrollo local y pruebas); con la dirección se usa WorkOrderRestClient.
  */
-@Component
 public class FakeWorkOrderClient implements WorkOrderClient {
 
     private static final Logger log = LoggerFactory.getLogger(FakeWorkOrderClient.class);
